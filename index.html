@@ -2044,9 +2044,27 @@ function computeStreak(ex){
   const log = ex.log||{};
   for(const d in log){
     const e = log[d];
-    if(e && e.t > since && isCompleteDay(e.s)) n++;
+    if(!e || !(e.t > since)) continue;
+    n += (e.n||0);                 // sessions finished earlier today, then cleared with Reset
+    if(isCompleteDay(e.s)) n++;    // the session currently on screen
   }
   return n;
+}
+
+// Reset button: clear today's ticks for a fresh session, but KEEP the streak.
+// A finished session is banked first so it still counts toward progression.
+function clearTodayKeepStreak(ex){
+  ensureDailyReset(ex);
+  const today = todayStr();
+  if(!ex.log) ex.log = {};
+  const e = ex.log[today];
+  if(isCompleteDay(ex.setsLoggedToday) && ex.setsLoggedToday.length===ex.sets){
+    ex.log[today] = { s:new Array(ex.sets).fill(false), n:((e&&e.n)||0)+1, t:Date.now() };
+  }
+  ex.setsLoggedToday = new Array(ex.sets).fill(false);
+  ex.lastTouched = false;
+  syncTodayToLog(ex);
+  ex.streak = computeStreak(ex);
 }
 
 // Copy today's on-screen sets into the log (only if they belong to today)
@@ -2056,7 +2074,7 @@ function syncTodayToLog(ex){
   if(!ex.log) ex.log = {};
   const buf = ex.setsLoggedToday.map(Boolean);
   const e = ex.log[today];
-  if(e){ if(!sameArr(e.s, buf)) ex.log[today] = { s:buf, t:Date.now() }; }
+  if(e){ if(!sameArr(e.s, buf)) ex.log[today] = Object.assign({}, e, { s:buf, t:Date.now() }); }
   else if(buf.some(Boolean)) ex.log[today] = { s:buf, t:Date.now() };
 }
 
@@ -2712,14 +2730,10 @@ function renderAll(){
 // ══════════════════════════════════════════════
 function resetCategory(){
   const catExs=state.activeCat==='All'?state.exercises:state.exercises.filter(e=>e.cat===state.activeCat);
-  catExs.forEach(ex=>{
-    ensureDailyReset(ex);
-    ex.setsLoggedToday=new Array(ex.sets).fill(false);
-    ex.lastTouched=false;
-  });
+  catExs.forEach(ex=>clearTodayKeepStreak(ex));
   saveState();
   renderAll();
-  showToast(state.activeCat==='All'?'All exercises reset':'\''+state.activeCat+'\' reset');
+  showToast((state.activeCat==='All'?'All exercises reset':'\''+state.activeCat+'\' reset')+' — streaks kept 🔥');
 }
 
 // ══════════════════════════════════════════════
@@ -3178,15 +3192,11 @@ function catOptView(){
 
 function catOptReset(){
   const exs = state.exercises.filter(e=>e.cat===catOptsTarget);
-  exs.forEach(ex=>{
-    ensureDailyReset(ex);
-    ex.setsLoggedToday = new Array(ex.sets).fill(false);
-    ex.lastTouched = false;
-  });
+  exs.forEach(ex=>clearTodayKeepStreak(ex));
   saveState();
   closeOverlay('catopts-overlay');
   renderAll();
-  showToast(`Reset today's progress for "${catOptsTarget}"`);
+  showToast(`"${catOptsTarget}" reset — streaks kept 🔥`);
 }
 
 function catOptAssignExercises(){
@@ -3535,6 +3545,7 @@ function confirmProgress(){
   ex.progressedAt=Date.now();
   ex.streakBase=0;
   ex.setsLoggedToday=new Array(ex.sets).fill(false);
+  if(ex.log && ex.log[todayStr()]) ex.log[todayStr()] = { s:new Array(ex.sets).fill(false), t:ex.progressedAt };
   syncTodayToLog(ex);
   ex.streak=computeStreak(ex);
 
